@@ -337,7 +337,7 @@
   }
 
   function csvEscape(str) {
-    if (str.indexOf(',') !== -1 || str.indexOf('"') !== -1 || str.indexOf('\n') !== -1) {
+    if (/[",\r\n]/.test(str)) {
       return '"' + str.replace(/"/g, '""') + '"';
     }
     return str;
@@ -351,15 +351,16 @@
 
     try {
       var text = await file.text();
-      var lines = text.split('\n').filter(function(l) { return l.trim().length > 0; });
-      if (lines.length < 2) {
+      // Parse the entire file before saving anything. Quoted fields can span lines.
+      var rows = parseCSV(text);
+      if (rows.length < 2) {
         statusEl.textContent = '✗ CSV has no data rows';
         statusEl.style.color = '#dc2626';
         statusEl.classList.add('visible');
         return;
       }
 
-      var headers = parseCSVRow(lines[0]);
+      var headers = rows[0];
       var dateIdx = headers.indexOf('date');
       if (dateIdx === -1) {
         statusEl.textContent = '✗ CSV missing "date" column';
@@ -368,11 +369,27 @@
         return;
       }
 
+      // Reject inconsistent records before any existing day can be overwritten.
+      var seenDates = new Set();
+      for (var rowIndex = 1; rowIndex < rows.length; rowIndex++) {
+        var row = rows[rowIndex];
+        var rowNumber = rowIndex + 1;
+        if (row.length !== headers.length) {
+          throw new Error('CSV row ' + rowNumber + ' has ' + row.length +
+                          ' field(s); expected ' + headers.length);
+        }
+        var rowDate = row[dateIdx];
+        if (seenDates.has(rowDate)) {
+          throw new Error('CSV row ' + rowNumber + ' repeats date ' + rowDate);
+        }
+        seenDates.add(rowDate);
+      }
+
       var jointKeys = ALL_JOINTS.map(function(j) { return j.key; });
       var imported = 0;
 
-      for (var i = 1; i < lines.length; i++) {
-        var cols = parseCSVRow(lines[i]);
+      for (var i = 1; i < rows.length; i++) {
+        var cols = rows[i];
         var date = cols[dateIdx];
         if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
 
@@ -409,39 +426,69 @@
       statusEl.textContent = '✗ Import failed: ' + err.message;
       statusEl.style.color = '#dc2626';
       statusEl.classList.add('visible');
+    } finally {
+      // Reset file input so the same file can be re-imported.
+      evt.target.value = '';
     }
-
-    // Reset file input so same file can be re-imported
-    evt.target.value = '';
   }
 
-  function parseCSVRow(row) {
-    var result = [];
-    var current = '';
+  function parseCSV(text) {
+    // Some spreadsheet exports start with a UTF-8 byte-order mark.
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+
+    var rows = [];
+    var row = [];
+    var field = '';
     var inQuotes = false;
-    for (var i = 0; i < row.length; i++) {
-      var ch = row[i];
+    var afterQuote = false;
+    var bareCRSeparatesRows = null;
+
+    function finishField() {
+      row.push(field);
+      field = '';
+      afterQuote = false;
+    }
+
+    function finishRow() {
+      finishField();
+      if (row.length > 1 || row[0].trim() !== '') rows.push(row);
+      row = [];
+    }
+
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
       if (inQuotes) {
-        if (ch === '"' && i + 1 < row.length && row[i + 1] === '"') {
-          current += '"';
+        if (ch === '"' && text[i + 1] === '"') {
+          field += '"';
           i++;
         } else if (ch === '"') {
           inQuotes = false;
+          afterQuote = true;
         } else {
-          current += ch;
+          field += ch;
         }
+      } else if (ch === ',') {
+        finishField();
+      } else if (ch === '\n' || (ch === '\r' &&
+                 (text[i + 1] === '\n' || bareCRSeparatesRows !== false))) {
+        // The header tells us whether bare CR denotes a record break.
+        // Legacy LF exports could leave a standalone CR unquoted inside a field.
+        if (bareCRSeparatesRows === null) {
+          bareCRSeparatesRows = ch === '\r' && text[i + 1] !== '\n';
+        }
+        finishRow();
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+      } else if (afterQuote || (ch === '"' && field !== '')) {
+        throw new Error('Unexpected character in CSV row ' + (rows.length + 1));
+      } else if (ch === '"') {
+        inQuotes = true;
       } else {
-        if (ch === '"') {
-          inQuotes = true;
-        } else if (ch === ',') {
-          result.push(current);
-          current = '';
-        } else {
-          current += ch;
-        }
+        field += ch;
       }
     }
-    result.push(current);
-    return result;
+
+    if (inQuotes) throw new Error('Unclosed quote in CSV row ' + (rows.length + 1));
+    finishRow();
+    return rows;
   }
 })();
