@@ -1,4 +1,4 @@
-var CACHE_NAME = 'raapp-v1';
+var CACHE_NAME = 'raapp-v2';
 var ASSETS = [
   './',
   './index.html',
