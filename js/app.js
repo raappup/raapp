@@ -369,6 +369,22 @@
         return;
       }
 
+      // Reject inconsistent records before any existing day can be overwritten.
+      var seenDates = new Set();
+      for (var rowIndex = 1; rowIndex < rows.length; rowIndex++) {
+        var row = rows[rowIndex];
+        var rowNumber = rowIndex + 1;
+        if (row.length !== headers.length) {
+          throw new Error('CSV row ' + rowNumber + ' has ' + row.length +
+                          ' field(s); expected ' + headers.length);
+        }
+        var rowDate = row[dateIdx];
+        if (seenDates.has(rowDate)) {
+          throw new Error('CSV row ' + rowNumber + ' repeats date ' + rowDate);
+        }
+        seenDates.add(rowDate);
+      }
+
       var jointKeys = ALL_JOINTS.map(function(j) { return j.key; });
       var imported = 0;
 

@@ -103,3 +103,26 @@ test('an unclosed quote aborts the import before saving any rows', async () => {
   assert.match(await app.import(csv), /Unclosed quote in CSV row 3/);
   assert.equal(app.days.size, 0);
 });
+
+const malformedBackups = [
+  ['truncated row', '2026-01-12', /row 3 has 1 field\(s\); expected 3/],
+  ['extra field', '2026-01-12,,note,extra', /row 3 has 4 field\(s\); expected 3/],
+  ['duplicate date', '2026-01-13,,duplicate', /row 3 repeats date 2026-01-13/]
+];
+
+for (const [name, badRow, expectedError] of malformedBackups) {
+  test('rejects: ' + name + ' before changing any saved day', async () => {
+    const app = startApp();
+    const original = {
+      date: '2026-01-12',
+      joints: { [app.jointKeys[0]]: { swollen: 3, painful: 2 } },
+      medications: 'Existing medications',
+      notes: 'Existing note'
+    };
+    app.days.set(original.date, structuredClone(original));
+    const csv = ['date,medications,notes', '2026-01-13,,valid first row', badRow].join('\n');
+
+    assert.match(await app.import(csv), expectedError);
+    assert.deepEqual([...app.days.values()], [original]);
+  });
+}
