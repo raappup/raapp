@@ -126,3 +126,28 @@ for (const [name, badRow, expectedError] of malformedBackups) {
     assert.deepEqual([...app.days.values()], [original]);
   });
 }
+
+test('restores an unquoted carriage return from a legacy LF backup', async () => {
+  const app = startApp();
+  const csv = 'date,medications,notes\n2026-01-12,,First\rSecond\n2026-01-13,,Next day';
+  assert.equal(await app.import(csv), '✓ Imported 2 day(s)');
+  assert.equal(app.days.get('2026-01-12').notes, 'First\rSecond');
+
+  const fresh = startApp();
+  assert.equal(await fresh.import(await app.export()), '✓ Imported 2 day(s)');
+  assert.deepEqual([...fresh.days.values()], [...app.days.values()]);
+});
+
+test('recognizes CRLF boundaries without splitting a lone CR in a field', async () => {
+  const app = startApp();
+  const csv = 'date,notes\r\n2026-01-12,First\rSecond\r\n2026-01-13,Next day\r\n';
+  assert.equal(await app.import(csv), '✓ Imported 2 day(s)');
+  assert.equal(app.days.get('2026-01-12').notes, 'First\rSecond');
+});
+
+test('still accepts a file that uses bare CR for record separators', async () => {
+  const app = startApp();
+  const csv = 'date,notes\r2026-01-12,"First\rSecond"\r2026-01-13,Next day';
+  assert.equal(await app.import(csv), '✓ Imported 2 day(s)');
+  assert.equal(app.days.get('2026-01-12').notes, 'First\rSecond');
+});

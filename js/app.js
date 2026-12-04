@@ -441,6 +441,7 @@
     var field = '';
     var inQuotes = false;
     var afterQuote = false;
+    var bareCRSeparatesRows = null;
 
     function finishField() {
       row.push(field);
@@ -468,7 +469,13 @@
         }
       } else if (ch === ',') {
         finishField();
-      } else if (ch === '\n' || ch === '\r') {
+      } else if (ch === '\n' || (ch === '\r' &&
+                 (text[i + 1] === '\n' || bareCRSeparatesRows !== false))) {
+        // The header tells us whether bare CR denotes a record break.
+        // Legacy LF exports could leave a standalone CR unquoted inside a field.
+        if (bareCRSeparatesRows === null) {
+          bareCRSeparatesRows = ch === '\r' && text[i + 1] !== '\n';
+        }
         finishRow();
         if (ch === '\r' && text[i + 1] === '\n') i++;
       } else if (afterQuote || (ch === '"' && field !== '')) {
