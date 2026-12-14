@@ -1,0 +1,99 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { test, expect } = require('@playwright/test');
+
+const dexie = path.join(path.dirname(require.resolve('dexie')), 'dexie.min.js');
+const today = '2026-06-15';
+const yesterday = '2026-06-14';
+const clock = new Date(today + 'T12:00:00Z');
+
+async function openApp(browser, baseURL) {
+  const context = await browser.newContext({ baseURL, timezoneId: 'UTC', serviceWorkers: 'block' });
+  // Exercise real Dexie + IndexedDB without depending on live CDN availability.
+  await context.route('https://unpkg.com/dexie@4/dist/dexie.min.js', route =>
+    route.fulfill({ path: dexie, contentType: 'text/javascript' }));
+  const page = await context.newPage();
+  await page.clock.setFixedTime(clock);
+  await page.goto('/');
+  // loadDay updates the button titles after its asynchronous IndexedDB read.
+  await expect(page.locator('.severity-btn').first()).toHaveAttribute('title', /:/);
+  return { context, page };
+}
+
+async function storedDays(page) {
+  return page.evaluate(async () => (await RAapp.getAllDays()).map(
+    ({ date, joints, notes, medications }) => ({ date, joints, notes, medications })
+  ));
+}
+
+test('CSV backup restores exact saved days in a fresh browser context', async ({ browser, baseURL }) => {
+  const original = await openApp(browser, baseURL);
+  let restored;
+  try {
+    const { page } = original;
+    const older = {
+      notes: 'Synthetic older note.',
+      medications: 'Synthetic older medication.'
+    };
+    const newer = {
+      notes: 'Synthetic "quoted", note\n\n2026-06-13, still the same note\nLast note line.',
+      medications: 'Synthetic "quoted", medication\n2026-06-12, still medication text\nLast medication line.'
+    };
+    const notes = page.locator('#notes');
+    const meds = page.locator('#medications');
+    const swollen = page.locator('.swollen-btn').first();
+    const painful = page.locator('.painful-btn').first();
+
+    await notes.fill(newer.notes);
+    await meds.fill(newer.medications);
+    await swollen.click();
+    await painful.click();
+    await painful.click();
+    await expect(painful).toHaveAttribute('data-level', '2');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(async () => (await storedDays(page)).map(row => row.date)).toEqual([today]);
+
+    await page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(page.locator('#current-date')).toHaveText('Sun, Jun 14, 2026');
+    await expect(notes).toHaveValue('');
+    await expect(swollen).toHaveAttribute('data-level', '0');
+    await notes.fill(older.notes);
+    await meds.fill(older.medications);
+    await swollen.click();
+    await expect(swollen).toHaveAttribute('data-level', '1');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+    const dates = [yesterday, today];
+    await expect.poll(async () => (await storedDays(page)).map(row => row.date)).toEqual(dates);
+    const before = await storedDays(page);
+    const joint = await swollen.getAttribute('data-key');
+    expect(before[0]).toMatchObject({ date: yesterday, ...older, joints: { [joint]: { swollen: 1, painful: 0 } } });
+    expect(before[1]).toMatchObject({ date: today, ...newer, joints: { [joint]: { swollen: 1, painful: 2 } } });
+
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    const download = await downloading;
+    const backup = await fs.readFile(await download.path());
+
+    restored = await openApp(browser, baseURL);
+    expect(await storedDays(restored.page)).toEqual([]);
+    await restored.page.locator('#import-file').setInputFiles({
+      name: download.suggestedFilename(), mimeType: 'text/csv', buffer: backup
+    });
+    await expect(restored.page.locator('#import-status')).toHaveText('✓ Imported 2 day(s)');
+    await restored.page.reload();
+
+    await expect(restored.page.locator('#notes')).toHaveValue(newer.notes);
+    await expect(restored.page.locator('#medications')).toHaveValue(newer.medications);
+    await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '2');
+    // Exact ordered record comparison catches unexpected dates and changes in any joint or text field.
+    expect(await storedDays(restored.page)).toEqual(before);
+
+    await restored.page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(restored.page.locator('#notes')).toHaveValue(older.notes);
+    await expect(restored.page.locator('#medications')).toHaveValue(older.medications);
+    await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '0');
+  } finally {
+    await Promise.all([original.context.close(), restored?.context.close()]);
+  }
+});
