@@ -1,0 +1,1 @@
+Run `npm ci`, `npx playwright install chromium`, then `npm run test:e2e` from the repo root. Tests serve the unchanged static app on loopback. The browser uses real IndexedDB and a pinned local copy of Dexie; offline caching is not covered.
