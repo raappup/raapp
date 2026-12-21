@@ -207,13 +207,23 @@
     }
   }
 
+  let dayLoad = 0;
+
   async function loadDay(date) {
+    const request = ++dayLoad;
     currentDate = date;
 
-    document.getElementById('current-date').textContent = formatDateForDisplay(date);
-    document.getElementById('next-day').disabled = (date >= todayString());
+    const label = formatDateForDisplay(date);
+    const atToday = date >= todayString();
+    for (const suffix of ['', '-bottom']) {
+      const display = document.getElementById('current-date' + suffix);
+      const next = document.getElementById('next-day' + suffix);
+      if (display) display.textContent = label;
+      if (next) next.disabled = atToday;
+    }
 
     const entry = await getDay(date);
+    if (request !== dayLoad) return;
     if (entry) {
       jointStatuses = {};
       for (const k of Object.keys(entry.joints)) {
@@ -224,6 +234,7 @@
     } else {
       const yesterday = shiftDate(date, -1);
       const prevEntry = await getDay(yesterday);
+      if (request !== dayLoad) return;
       jointStatuses = {};
       if (prevEntry) {
         for (const k of Object.keys(prevEntry.joints)) {
@@ -274,15 +285,16 @@
     renderJointGroups();
     loadDay(todayString());
 
-    document.getElementById('prev-day').addEventListener('click', function() {
-      loadDay(shiftDate(currentDate, -1));
-    });
-
-    document.getElementById('next-day').addEventListener('click', function() {
-      if (currentDate < todayString()) {
-        loadDay(shiftDate(currentDate, 1));
-      }
-    });
+    for (const suffix of ['', '-bottom']) {
+      document.getElementById('prev-day' + suffix)?.addEventListener('click', function() {
+        loadDay(shiftDate(currentDate, -1));
+      });
+      document.getElementById('next-day' + suffix)?.addEventListener('click', function() {
+        if (currentDate < todayString()) {
+          loadDay(shiftDate(currentDate, 1));
+        }
+      });
+    }
 
     document.getElementById('save-btn').addEventListener('click', save);
     document.getElementById('export-btn').addEventListener('click', exportCSV);

@@ -17,7 +17,7 @@
 <body>
   <header>
     <h1>RAapp</h1>
-    <nav class="date-nav">
+    <nav class="date-nav" aria-label="Date navigation, top">
       <button id="prev-day" aria-label="Previous day">&larr;</button>
       <span id="current-date"></span>
       <button id="next-day" aria-label="Next day">&rarr;</button>
@@ -62,6 +62,12 @@
       </label>
     </div>
     <div id="import-status" class="save-status"></div>
+
+    <nav class="date-nav date-nav-bottom" aria-label="Date navigation, bottom">
+      <button type="button" id="prev-day-bottom" aria-label="Previous day">&larr;</button>
+      <span id="current-date-bottom"></span>
+      <button type="button" id="next-day-bottom" aria-label="Next day">&rarr;</button>
+    </nav>
   </main>
 
   <script src="https://unpkg.com/dexie@4/dist/dexie.min.js"></script>
