@@ -53,7 +53,7 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(async () => (await storedDays(page)).map(row => row.date)).toEqual([today]);
 
-    await page.getByRole('button', { name: 'Previous day' }).click();
+    await page.getByRole('navigation', { name: 'Date navigation, top' }).getByRole('button', { name: 'Previous day' }).click();
     await expect(page.locator('#current-date')).toHaveText('Sun, Jun 14, 2026');
     await expect(notes).toHaveValue('');
     await expect(swollen).toHaveAttribute('data-level', '0');
@@ -89,7 +89,7 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     // Exact ordered record comparison catches unexpected dates and changes in any joint or text field.
     expect(await storedDays(restored.page)).toEqual(before);
 
-    await restored.page.getByRole('button', { name: 'Previous day' }).click();
+    await restored.page.getByRole('navigation', { name: 'Date navigation, top' }).getByRole('button', { name: 'Previous day' }).click();
     await expect(restored.page.locator('#notes')).toHaveValue(older.notes);
     await expect(restored.page.locator('#medications')).toHaveValue(older.medications);
     await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '0');
