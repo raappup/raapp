@@ -253,7 +253,8 @@ header h1 { font-size: 1.5em; margin: 0 0 8px; }
   -webkit-tap-highlight-color: transparent;
 }
 
-.save-btn:active { background: #2563eb; }
+.save-btn:active:not(:disabled) { background: #2563eb; }
+.save-btn:disabled { opacity: 0.55; cursor: default; }
 
 /* Export/Import */
 .export-import-row {

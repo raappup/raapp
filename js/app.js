@@ -208,10 +208,13 @@
   }
 
   let dayLoad = 0;
+  let loadedDayRequest = null;
 
   async function loadDay(date) {
     const request = ++dayLoad;
     currentDate = date;
+    const saveButton = document.getElementById('save-btn');
+    saveButton.disabled = true;
 
     const label = formatDateForDisplay(date);
     const atToday = date >= todayString();
@@ -252,9 +255,13 @@
     }
 
     updateAllJointCards();
+    loadedDayRequest = request;
+    saveButton.disabled = false;
   }
 
   async function save() {
+    // The date changes before its entry loads. Never save the previous day’s visible values.
+    if (loadedDayRequest !== dayLoad) return;
     try {
       var data = {
         joints: {},

@@ -52,3 +52,59 @@ test('top and bottom date controls share the displayed day and its saved notes',
   await expect(top.getByRole('button', { name: 'Next day' })).toBeDisabled();
   await expect.poll(() => bottom.evaluate(n => n.scrollWidth <= n.clientWidth)).toBe(true);
 });
+
+test('Save cannot overwrite another day while its entry is still loading', async ({ page }) => {
+  await page.route('https://unpkg.com/dexie@4/dist/dexie.min.js', route =>
+    route.fulfill({ path: dexie, contentType: 'text/javascript' }));
+  await page.route('**/js/db.js', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()) + `
+      (() => {
+        const read = RAapp.getDay;
+        const write = RAapp.saveDay;
+        window.navTest = { writes: [] };
+        RAapp.getDay = async date => {
+          if (date === '2026-06-14' && window.navTest.hold) {
+            await new Promise(resolve => { window.navTest.release = resolve; });
+          }
+          return read(date);
+        };
+        RAapp.saveDay = (date, data) => {
+          window.navTest.writes.push({ date, notes: data.notes, medications: data.medications });
+          return write(date, data);
+        };
+      })();
+    ` });
+  });
+  await page.clock.setFixedTime(new Date('2026-06-15T12:00:00Z'));
+  await page.goto('/');
+  await expect(page.locator('.severity-btn').first()).toHaveAttribute('title', /:/);
+
+  await page.evaluate(async () => {
+    await RAapp.saveDay('2026-06-14', { joints: {}, notes: 'older note', medications: 'older meds' });
+    await RAapp.saveDay('2026-06-15', { joints: {}, notes: 'newer note', medications: 'newer meds' });
+  });
+  await page.reload();
+  await expect(page.locator('#notes')).toHaveValue('newer note');
+  await page.evaluate(() => { window.navTest.hold = true; });
+
+  await page.getByRole('navigation', { name: 'Date navigation, bottom' })
+    .getByRole('button', { name: 'Previous day' }).click();
+  await expect.poll(() => page.evaluate(() => typeof window.navTest.release)).toBe('function');
+  await expect(page.locator('#notes')).toHaveValue('newer note');
+
+  const save = page.getByRole('button', { name: 'Save', exact: true });
+  await save.evaluate(button => button.click());
+  expect(await page.evaluate(() => window.navTest.writes)).toEqual([]);
+  await expect(save).toBeDisabled();
+
+  await page.evaluate(() => { window.navTest.hold = false; window.navTest.release(); });
+  await expect(page.locator('#notes')).toHaveValue('older note');
+  await expect(page.locator('#medications')).toHaveValue('older meds');
+  await expect(save).toBeEnabled();
+  await page.locator('#notes').fill('older note edited');
+  await save.click();
+  await expect.poll(() => page.evaluate(async () =>
+    (await RAapp.getDay('2026-06-14'))?.notes)).toBe('older note edited');
+  expect(await page.evaluate(async () => (await RAapp.getDay('2026-06-15'))?.notes)).toBe('newer note');
+});
