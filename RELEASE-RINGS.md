@@ -3,19 +3,19 @@
 Proposed endpoints after owner setup and a successful workflow deployment:
 
 - Production: https://raappup.github.io/raapp/ — exact approved main app files, plus generated scoped production worker.
-- Ring 1: https://raappup.github.io/raapp/beta/ — explicit beta branch release, separate purple B icon and local database.
+- Ring 1: https://raappup.github.io/raapp/beta/ — explicitly pinned beta commit, separate purple B icon and local database.
 
-GitHub Pages publishes one artifact. The workflow assembles both releases, then uploads and deploys that complete artifact only from main. The beta branch does not deploy independently; after moving the beta branch to a reviewed commit, run **Publish RAapp release rings** manually from main. A main push publishes the approved main revision and current beta branch. The beta ref must exist, and missing/incompatible sources fail before deployment. Beta may be newer than production, but root files are never sourced from beta. Use the build-info.json files and beta build label to identify each deployed revision.
+GitHub Pages publishes one artifact. The workflow assembles both releases, then uploads and deploys that complete artifact only from main. The reviewed, full beta commit SHA lives in `release-rings.json` on main. Both normal main pushes and manual dispatch read that pin and verify the actual beta checkout matches it. Moving the candidate `beta` branch alone does not change or deploy the approved beta. The exact pinned commit must remain available; retain a Git ref to reviewed commits rather than deleting their history. Missing/incompatible sources fail before deployment. This means an incompatible **approved pin** can block a new production deployment as well; the previous deployed artifact remains intact. Preflight the candidate before approving a pin change. Beta may be newer than production, but root files are never sourced from beta. Use the build-info.json files and beta build label to identify each deployed revision.
 
 ## One-time owner setup (after reviewing the pull request)
 
 1. Keep a CSV backup from production and confirm the existing production site is reachable.
-2. Create or verify the explicit beta branch at the intended test release commit.
+2. Verify the reviewed beta commit in `release-rings.json`; the beta branch is a candidate branch, not a publishing switch.
 3. Merge this infrastructure PR only when ready. It does not change the existing main static app files.
 4. In Settings → Pages → Build and deployment, select **GitHub Actions** if the repository currently publishes from a branch. Review the `github-pages` environment deployment protection; restrict deployment to main. Run the workflow manually from main, then verify both URLs and the build provenance before importing any data.
 5. On iPhone, open the beta URL in Safari, Share → Add to Home Screen. Launch the purple **RAapp Beta** icon first, then import a copy of your CSV. Test only a copy; do not replace the production backup with beta exports. Beta export filenames carry `raapp-beta-export-`.
 
-For a new beta candidate, update the beta branch through the normal review process, run the workflow from main, close/reopen the installed beta app and verify its visible build SHA. To promote, review/merge the candidate through the separate production PR process. To roll back beta, point the beta branch at a previously reviewed release and rerun the workflow. This does not change root production source. A rollback may not reverse an irreversible future schema migration, so retain original backups.
+For a new beta candidate, prepare the candidate on its own branch. Preflight its exact commit against current main using the build and tests below with a disposable candidate pin file, then review a small PR changing only `release-rings.json` to that full SHA. Merging the pin PR publishes the reviewed beta while leaving root production app source unchanged; manually dispatching **Publish RAapp release rings** reruns the already approved pair, not the candidate branch tip. Close/reopen the installed beta app and verify its visible build SHA. To promote the actual app to production, review/merge the candidate through the separate production PR process. To roll back beta, review a pin-only PR selecting a previously reviewed release commit. A rollback may not reverse an irreversible future schema migration, so retain original backups.
 
 ## Isolation and limitations
 
@@ -30,11 +30,14 @@ Public GitHub Pages serves static code, not user CSV records. No health data is 
 Requirements: Python 3 (standard library), Node.js 22, explicitly chosen production/beta checkouts, beta's installed locked Dexie. Build to a new output directory:
 
 ```sh
+# Preflight a candidate using a temporary copy of the pin, never edit live main.
+# Set its beta_commit to the full candidate SHA after reviewing the candidate.
+python3 scripts/release_pin.py /path/to/reviewed-or-candidate-pin.json --checkout /path/to/beta
 npm ci --ignore-scripts --prefix /path/to/beta
 python3 scripts/build_pages.py --production /path/to/main --production-commit <full-main-sha> \
-  --beta /path/to/beta --beta-commit <full-beta-sha> \
+  --release-pin /path/to/reviewed-or-candidate-pin.json --beta /path/to/beta --beta-commit <full-beta-sha> \
   --dexie /path/to/beta/node_modules/dexie --out _site
-PAGES_OUTPUT=_site PRODUCTION_SOURCE=/path/to/main BETA_SOURCE=/path/to/beta \
+PAGES_OUTPUT=_site PRODUCTION_SOURCE=/path/to/main BETA_SOURCE=/path/to/beta RELEASE_PIN=/path/to/reviewed-or-candidate-pin.json \
   node --test tests/pages-rings.test.cjs
 ```
 

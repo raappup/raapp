@@ -9,6 +9,7 @@ import struct
 import zlib
 from pathlib import Path
 from urllib.parse import urlsplit
+from release_pin import read_pin
 
 STATIC = (
     "index.html", "manifest.json", "css/styles.css", "js/joints.js", "js/db.js",
@@ -182,8 +183,9 @@ def verify_base(source):
     require((source/"sw.js").is_file(), "Upstream service worker missing")
 
 
-def build(production, beta, out, prod_sha, beta_sha, dexie):
+def build(production, beta, out, prod_sha, beta_sha, dexie, release_pin):
     require(HEX_SHA.fullmatch(prod_sha) and HEX_SHA.fullmatch(beta_sha), "Full commit SHA required")
+    require(beta_sha == read_pin(release_pin), "Beta checkout SHA must match reviewed release pin")
     require(not out.exists(), "Output must be a new directory")
     verify_base(production)
     verify_base(beta)
@@ -236,12 +238,12 @@ def build(production, beta, out, prod_sha, beta_sha, dexie):
 
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
-    for key in ["production","beta","out","dexie"]:
+    for key in ["production","beta","out","dexie","release-pin"]:
         cli.add_argument("--"+key,required=True,type=Path)
     cli.add_argument("--production-commit",required=True)
     cli.add_argument("--beta-commit",required=True)
     a=cli.parse_args()
-    build(a.production,a.beta,a.out,a.production_commit,a.beta_commit,a.dexie)
+    build(a.production,a.beta,a.out,a.production_commit,a.beta_commit,a.dexie,a.release_pin)
     print(f"Built production {a.production_commit} and beta {a.beta_commit} in {a.out}")
 
 

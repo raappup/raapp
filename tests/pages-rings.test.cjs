@@ -4,9 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {webcrypto} = require('node:crypto');
+const {execFileSync, spawnSync} = require('node:child_process');
+const os = require('node:os');
 const output = path.resolve(process.env.PAGES_OUTPUT || '_site');
 const production = path.resolve(process.env.PRODUCTION_SOURCE || '.');
 const betaSource = path.resolve(process.env.BETA_SOURCE || 'beta-source');
+const releasePin = path.resolve(process.env.RELEASE_PIN || path.join(production,'release-rings.json'));
+const dexieSource = path.resolve(process.env.DEXIE_SOURCE || path.join(betaSource,'node_modules/dexie'));
+const pinScript = path.resolve(__dirname,'../scripts/release_pin.py');
+const buildScript = path.resolve(__dirname,'../scripts/build_pages.py');
 const file = p => fs.readFileSync(path.join(output,p),'utf8');
 const staticFiles = [
   'index.html','manifest.json','css/styles.css','js/joints.js','js/db.js','js/app.js',
@@ -20,7 +26,7 @@ test('Production static files are byte-for-byte the chosen main release; beta pr
   assert.equal(JSON.parse(file('build-info.json')).ring,'production');
   const provenance = JSON.parse(file('beta/build-info.json'));
   assert.equal(provenance.ring,'beta');
-  assert.match(provenance.source_commit,/^[a-f0-9]{40}$/);
+  assert.equal(provenance.source_commit,execFileSync('python3',[pinScript,releasePin],{encoding:'utf8'}).trim());
   const manifest=JSON.parse(file('beta/manifest.json'));
   assert.equal(manifest.id,'/raapp/beta/');
   assert.equal(manifest.scope,'./');
@@ -184,4 +190,86 @@ test('same-origin workers verify install/refill bytes, preserve other caches and
   assert.equal(await (await prod(p)).text(),file('index.html'));
   assert.deepEqual(puts,[[betaName,b+'js/app.js'],[prodName,p]]);
   assert.equal(await beta(b+'private-data'),undefined);
+});
+
+test('release pin validation fails closed before creating output',()=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'raapp-pin-'));
+  try {
+    const pin=path.join(temp,'pin.json');
+    const actual=JSON.parse(fs.readFileSync(releasePin,'utf8')).beta_commit;
+    for (const invalid of [
+      '{}', '{"beta_commit":"beta"}', '{"beta_commit":"'+actual.slice(0,7)+'"}',
+      '{"beta_commit":null}', '{"beta_commit":"'+actual+'","extra":"x"}',
+      '{"beta_commit":"'+actual+'","beta_commit":"'+actual+'"}',
+      '{"beta_commit":"'+'0'.repeat(40)+'"}'
+    ]) {
+      fs.writeFileSync(pin,invalid);
+      assert.notEqual(spawnSync('python3',[pinScript,pin]).status,0,invalid);
+    }
+    fs.writeFileSync(pin,JSON.stringify({beta_commit:actual}));
+    assert.equal(execFileSync('python3',[pinScript,pin],{encoding:'utf8'}).trim(),actual);
+    const out=path.join(temp,'rejected-output');
+    const wrong=actual==='1'.repeat(40)?'2'.repeat(40):'1'.repeat(40);
+    const attempted=spawnSync('python3',[buildScript,'--production',production,'--production-commit',
+      JSON.parse(file('build-info.json')).source_commit,'--beta',betaSource,'--beta-commit',wrong,
+      '--release-pin',pin,'--dexie',dexieSource,'--out',out],{encoding:'utf8'});
+    assert.notEqual(attempted.status,0);
+    assert.match(attempted.stderr,/Beta checkout SHA must match reviewed release pin/);
+    assert.equal(fs.existsSync(out),false);
+  } finally {fs.rmSync(temp,{recursive:true,force:true});}
+});
+
+test('moving a candidate branch does not change an artifact built from the reviewed pin',()=>{
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'raapp-release-'));
+  try {
+    const repo=path.join(temp,'candidate');
+    fs.mkdirSync(repo);
+    for (const name of [...staticFiles,'sw.js','package-lock.json']) {
+      const dest=path.join(repo,name);
+      fs.mkdirSync(path.dirname(dest),{recursive:true});
+      fs.copyFileSync(path.join(betaSource,name),dest);
+    }
+    const git=(...args)=>execFileSync('git',['-C',repo,...args],{encoding:'utf8'}).trim();
+    git('init','-q','-b','beta');
+    git('config','user.name','Synthetic Release Fixture');
+    git('config','user.email','fixture@example.invalid');
+    git('add','.');
+    git('commit','-qm','approved synthetic beta');
+    const approved=git('rev-parse','HEAD');
+    const pin=path.join(temp,'pin.json');
+    fs.writeFileSync(pin,JSON.stringify({beta_commit:approved}));
+    const checkoutPinned=()=>{
+      const sha=execFileSync('python3',[pinScript,pin],{encoding:'utf8'}).trim();
+      git('checkout','-q','--detach',sha);
+      assert.equal(execFileSync('python3',[pinScript,pin,'--checkout',repo],{encoding:'utf8'}).trim(),approved);
+      return sha;
+    };
+    const build=(out)=>{
+      const sha=checkoutPinned();
+      execFileSync('python3',[buildScript,'--production',production,'--production-commit',
+        JSON.parse(file('build-info.json')).source_commit,'--beta',repo,'--beta-commit',sha,
+        '--release-pin',pin,'--dexie',dexieSource,'--out',out]);
+    };
+    const first=path.join(temp,'first'),second=path.join(temp,'second');
+    build(first);
+    fs.writeFileSync(path.join(repo,'js/db.js'),'dirty approved checkout');
+    assert.notEqual(spawnSync('python3',[pinScript,pin,'--checkout',repo]).status,0);
+    git('restore','js/db.js');
+    assert.notEqual(spawnSync('python3',[pinScript,pin,'--checkout',path.join(repo,'js')]).status,0);
+    // Candidate tip is deliberately incompatible; checkout verification must reject it.
+    git('checkout','-q','beta');
+    fs.writeFileSync(path.join(repo,'js/db.js'),'broken candidate');
+    git('add','js/db.js');
+    git('commit','-qm','unapproved broken candidate');
+    assert.notEqual(git('rev-parse','HEAD'),approved);
+    assert.notEqual(spawnSync('python3',[pinScript,pin,'--checkout',repo]).status,0);
+    build(second);
+    const snapshot=(dir)=>{
+      const walk=(base,prefix='')=>fs.readdirSync(base,{withFileTypes:true}).flatMap(e=>
+        e.isDirectory()?walk(path.join(base,e.name),prefix+e.name+'/'):[prefix+e.name]);
+      return new Map(walk(dir).sort().map(name=>[name,fs.readFileSync(path.join(dir,name))]));
+    };
+    assert.deepEqual(snapshot(first),snapshot(second));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(second,'beta/build-info.json'),'utf8')).source_commit,approved);
+  } finally {fs.rmSync(temp,{recursive:true,force:true});}
 });
