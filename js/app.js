@@ -4,6 +4,11 @@
 
   let currentDate = todayString();
   let jointStatuses = {};
+  let dayProvenance = 'unknown';
+  let loadingDay = false;
+  let loadGeneration = 0;
+  let backupBusy = false;
+  let savingDay = false;
 
   function todayString() {
     const d = new Date();
@@ -178,6 +183,7 @@
   }
 
   function cycleSeverity(key, dimension) {
+    if (loadingDay || backupBusy) return;
     if (!jointStatuses[key]) jointStatuses[key] = defaultJointStatus();
     const current = jointStatuses[key][dimension];
     const idx = SEVERITY_LEVELS.indexOf(current);
@@ -208,45 +214,54 @@
   }
 
   async function loadDay(date) {
+    const generation = ++loadGeneration;
     currentDate = date;
-
+    loadingDay = true;
+    document.getElementById('save-btn').disabled = true;
     document.getElementById('current-date').textContent = formatDateForDisplay(date);
     document.getElementById('next-day').disabled = (date >= todayString());
 
-    const entry = await getDay(date);
-    if (entry) {
-      jointStatuses = {};
-      for (const k of Object.keys(entry.joints)) {
-        jointStatuses[k] = { swollen: entry.joints[k].swollen, painful: entry.joints[k].painful };
-      }
-      document.getElementById('medications').value = entry.medications || '';
-      document.getElementById('notes').value = entry.notes || '';
-    } else {
-      const yesterday = shiftDate(date, -1);
-      const prevEntry = await getDay(yesterday);
-      jointStatuses = {};
-      if (prevEntry) {
-        for (const k of Object.keys(prevEntry.joints)) {
-          jointStatuses[k] = { swollen: prevEntry.joints[k].swollen, painful: prevEntry.joints[k].painful };
-        }
-      }
-      document.getElementById('medications').value = '';
-      document.getElementById('notes').value = '';
-    }
-
-    for (const joint of ALL_JOINTS) {
-      if (!jointStatuses[joint.key]) {
-        jointStatuses[joint.key] = defaultJointStatus();
-      }
-    }
-
+    // Do not display yesterday's measurements as today's observation.
+    jointStatuses = {};
+    for (const joint of ALL_JOINTS) jointStatuses[joint.key] = defaultJointStatus();
+    document.getElementById('medications').value = '';
+    document.getElementById('notes').value = '';
+    dayProvenance = 'unknown';
     updateAllJointCards();
+    try {
+      const entry = await getDay(date);
+      if (generation !== loadGeneration) return;
+      if (entry) {
+        for (const k of Object.keys(entry.joints || {})) {
+          jointStatuses[k] = { swollen: entry.joints[k].swollen, painful: entry.joints[k].painful };
+        }
+        dayProvenance = entry.provenance || 'unknown';
+        document.getElementById('medications').value = entry.medications || '';
+        document.getElementById('notes').value = entry.notes || '';
+      } else {
+        dayProvenance = date === todayString() ? 'recorded' : 'backfilled';
+      }
+      loadingDay = false;
+      document.getElementById('save-btn').disabled = backupBusy || savingDay;
+      updateAllJointCards();
+    } catch (err) {
+      if (generation !== loadGeneration) return;
+      const el = document.getElementById('save-status');
+      el.textContent = '✗ Day could not be loaded. Reload or select the date again.';
+      el.style.color = '#dc2626';
+      el.classList.add('visible');
+    }
   }
 
   async function save() {
+    if (loadingDay || backupBusy || savingDay) return;
+    savingDay = true;
+    document.getElementById('save-btn').disabled = true;
+    const date = currentDate;
     try {
       var data = {
         joints: {},
+        provenance: dayProvenance,
         medications: document.getElementById('medications').value,
         notes: document.getElementById('notes').value
       };
@@ -254,7 +269,7 @@
         data.joints[k] = { swollen: jointStatuses[k].swollen, painful: jointStatuses[k].painful };
       }
 
-      await saveDay(currentDate, data);
+      await saveDay(date, data);
 
       var el = document.getElementById('save-status');
       el.textContent = '✓ Saved';
@@ -267,6 +282,9 @@
       el.textContent = '✗ Save failed: ' + err.message;
       el.style.color = '#dc2626';
       el.classList.add('visible');
+    } finally {
+      savingDay = false;
+      document.getElementById('save-btn').disabled = loadingDay || backupBusy;
     }
   }
 
@@ -285,9 +303,94 @@
     });
 
     document.getElementById('save-btn').addEventListener('click', save);
+    document.getElementById('backup-btn').addEventListener('click', exportJSON);
+    document.getElementById('backup-file').addEventListener('change', restoreJSON);
     document.getElementById('export-btn').addEventListener('click', exportCSV);
     document.getElementById('import-file').addEventListener('change', importCSV);
   });
+
+  function backupStatus(message, failed) {
+    const el = document.getElementById('backup-status');
+    el.textContent = message;
+    el.style.color = failed ? '#dc2626' : '#16a34a';
+    el.classList.add('visible');
+  }
+
+  function downloadJSON(backup, recovery = false) {
+    const blob = new Blob([JSON.stringify(backup, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (recovery ? RAapp.backupFilenamePrefix.replace('backup-v1','raw-recovery-v1') : RAapp.backupFilenamePrefix) + todayString() + '.json';
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  async function exportJSON() {
+    if (backupBusy || savingDay) return;
+    try {
+      const snapshot = await RAapp.getBackupSnapshot();
+      try {
+        const backup = RAapp.backup.create(snapshot);
+        downloadJSON(backup);
+        backupStatus('✓ Backup prepared: ' + RAapp.backup.describe(backup), false);
+      } catch (err) {
+        if (confirm('Some existing data does not match the native backup format. Save an unmodified recovery file instead? It is not directly restorable.')) {
+          downloadJSON(RAapp.backup.recovery(snapshot), true);
+          backupStatus('Raw recovery file prepared; native backup requires data correction.', true);
+        } else throw err;
+      }
+    } catch (err) {
+      backupStatus('✗ Backup failed: ' + err.message, true);
+    }
+  }
+
+  async function restoreJSON(evt) {
+    const file = evt.target.files[0];
+    if (!file || backupBusy || savingDay) { evt.target.value = ''; return; }
+    backupBusy = true;
+    document.getElementById('save-btn').disabled = true;
+    document.getElementById('backup-file').disabled = true;
+    document.getElementById('import-file').disabled = true;
+    try {
+      const incoming = RAapp.backup.parse(await file.text());
+      const snapshot = await RAapp.getBackupSnapshot();
+      let existing;
+      let raw = false;
+      try { existing = RAapp.backup.create(snapshot); }
+      catch (_) {
+        existing = RAapp.backup.recovery(snapshot);
+        raw = true;
+      }
+      const hasExisting = snapshot.days.length || snapshot.settings.length;
+      if (hasExisting && confirm(raw ?
+          'Current data contains unsupported records. Download a raw recovery file before replacement? This file is not directly restorable.' :
+          'Before restoring, download a backup of the current data?')) {
+        downloadJSON(existing, raw);
+      }
+      const question = (hasExisting ? 'Replace ALL existing data?\nCurrent: ' +
+        (raw ? snapshot.days.length + ' row(s), including unsupported records' : RAapp.backup.describe(existing)) +
+        '\n' : 'Restore this backup?\n') +
+        'Incoming: ' + RAapp.backup.describe(incoming) +
+        '\nSettings in backup: ' + incoming.settings.length +
+        '\nThis replaces the entire saved dataset, not a merge.';
+      if (!confirm(question)) {
+        backupStatus('Restore cancelled; no data changed.', false);
+        return;
+      }
+      await RAapp.restoreBackupSnapshot(incoming, snapshot);
+      backupStatus('✓ Restored ' + RAapp.backup.describe(incoming), false);
+      await loadDay(currentDate);
+    } catch (err) {
+      backupStatus('✗ Restore failed: ' + err.message, true);
+    } finally {
+      backupBusy = false;
+      document.getElementById('save-btn').disabled = loadingDay || savingDay;
+      document.getElementById('backup-file').disabled = false;
+      document.getElementById('import-file').disabled = false;
+      evt.target.value = '';
+    }
+  }
 
   async function exportCSV() {
     try {
@@ -314,9 +417,9 @@
         var cols = [day.date];
         for (var j = 0; j < jointKeys.length; j++) {
           var jk = jointKeys[j];
-          var js = day.joints && day.joints[jk] ? day.joints[jk] : { swollen: 0, painful: 0 };
-          cols.push(js.swollen);
-          cols.push(js.painful);
+          var js = day.joints && day.joints[jk] ? day.joints[jk] : { swollen: -1, painful: -1 };
+          cols.push(js.swollen ?? -1);
+          cols.push(js.painful ?? -1);
         }
         cols.push(csvEscape(day.medications || ''));
         cols.push(csvEscape(day.notes || ''));
@@ -345,9 +448,12 @@
 
   async function importCSV(evt) {
     var file = evt.target.files[0];
-    if (!file) return;
+    if (!file || backupBusy || savingDay) { evt.target.value = ''; return; }
 
     var statusEl = document.getElementById('import-status');
+    backupBusy = true;
+    document.getElementById('save-btn').disabled = true;
+    document.getElementById('backup-file').disabled = true;
 
     try {
       var text = await file.text();
@@ -371,6 +477,13 @@
 
       // Reject inconsistent records before any existing day can be overwritten.
       var seenDates = new Set();
+      var ratingIndices = [];
+      for (var key of ALL_JOINTS.map(function(j) { return j.key; })) {
+        for (var dim of ['swollen', 'painful']) {
+          var idx = headers.indexOf(key + '_' + dim);
+          if (idx !== -1) ratingIndices.push(idx);
+        }
+      }
       for (var rowIndex = 1; rowIndex < rows.length; rowIndex++) {
         var row = rows[rowIndex];
         var rowNumber = rowIndex + 1;
@@ -379,6 +492,14 @@
                           ' field(s); expected ' + headers.length);
         }
         var rowDate = row[dateIdx];
+        if (RAapp.backup ? !RAapp.backup.validDate(rowDate) : !/^\d{4}-\d{2}-\d{2}$/.test(rowDate)) {
+          throw new Error('CSV row ' + rowNumber + ' has an invalid date');
+        }
+        for (var ratingIndex of ratingIndices) {
+          if (row[ratingIndex].trim() !== '' && !/^(-1|[0-3])$/.test(row[ratingIndex].trim())) {
+            throw new Error('CSV row ' + rowNumber + ' has an invalid joint rating');
+          }
+        }
         if (seenDates.has(rowDate)) {
           throw new Error('CSV row ' + rowNumber + ' repeats date ' + rowDate);
         }
@@ -398,8 +519,8 @@
           var sIdx = headers.indexOf(jointKeys[j] + '_swollen');
           var pIdx = headers.indexOf(jointKeys[j] + '_painful');
           joints[jointKeys[j]] = {
-            swollen: sIdx !== -1 ? parseInt(cols[sIdx], 10) || 0 : 0,
-            painful: pIdx !== -1 ? parseInt(cols[pIdx], 10) || 0 : 0
+            swollen: sIdx !== -1 && cols[sIdx].trim() !== '' ? Number(cols[sIdx]) : -1,
+            painful: pIdx !== -1 && cols[pIdx].trim() !== '' ? Number(cols[pIdx]) : -1
           };
         }
 
@@ -428,6 +549,9 @@
       statusEl.classList.add('visible');
     } finally {
       // Reset file input so the same file can be re-imported.
+      backupBusy = false;
+      document.getElementById('save-btn').disabled = loadingDay || savingDay;
+      document.getElementById('backup-file').disabled = false;
       evt.target.value = '';
     }
   }

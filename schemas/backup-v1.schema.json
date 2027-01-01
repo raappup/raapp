@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raappup.github.io/raapp/schemas/backup-v1.schema.json",
+  "title": "RAapp native backup version 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "data",
+    "settings"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "data": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "ratingModel",
+          "provenance",
+          "joints",
+          "medications",
+          "notes",
+          "updatedAt"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "ratingModel": {
+            "const": "swollen-painful-v1"
+          },
+          "provenance": {
+            "enum": [
+              "recorded",
+              "backfilled",
+              "unknown"
+            ]
+          },
+          "joints": {
+            "type": "object",
+            "propertyNames": {
+              "enum": [
+                "left_2nd_toe_mtp",
+                "left_2nd_toe_pip",
+                "left_3rd_toe_mtp",
+                "left_3rd_toe_pip",
+                "left_4th_toe_mtp",
+                "left_4th_toe_pip",
+                "left_5th_toe_mtp",
+                "left_5th_toe_pip",
+                "left_ankle",
+                "left_big_toe_ip",
+                "left_big_toe_mtp",
+                "left_elbow",
+                "left_hip",
+                "left_index_mcp",
+                "left_index_pip",
+                "left_knee",
+                "left_middle_mcp",
+                "left_middle_pip",
+                "left_pinky_mcp",
+                "left_pinky_pip",
+                "left_ring_mcp",
+                "left_ring_pip",
+                "left_shoulder",
+                "left_thumb_cmc",
+                "left_thumb_mcp",
+                "left_thumb_pip",
+                "left_wrist",
+                "right_2nd_toe_mtp",
+                "right_2nd_toe_pip",
+                "right_3rd_toe_mtp",
+                "right_3rd_toe_pip",
+                "right_4th_toe_mtp",
+                "right_4th_toe_pip",
+                "right_5th_toe_mtp",
+                "right_5th_toe_pip",
+                "right_ankle",
+                "right_big_toe_ip",
+                "right_big_toe_mtp",
+                "right_elbow",
+                "right_hip",
+                "right_index_mcp",
+                "right_index_pip",
+                "right_knee",
+                "right_middle_mcp",
+                "right_middle_pip",
+                "right_pinky_mcp",
+                "right_pinky_pip",
+                "right_ring_mcp",
+                "right_ring_pip",
+                "right_shoulder",
+                "right_thumb_cmc",
+                "right_thumb_mcp",
+                "right_thumb_pip",
+                "right_wrist"
+              ]
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "swollen",
+                "painful"
+              ],
+              "properties": {
+                "swollen": {
+                  "enum": [
+                    -1,
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                "painful": {
+                  "enum": [
+                    -1,
+                    0,
+                    1,
+                    2,
+                    3
+                  ]
+                }
+              }
+            }
+          },
+          "medications": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {}
+        }
+      }
+    }
+  }
+}

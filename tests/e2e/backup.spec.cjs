@@ -47,6 +47,8 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     await notes.fill(newer.notes);
     await meds.fill(newer.medications);
     await swollen.click();
+    await swollen.click();
+    await painful.click();
     await painful.click();
     await painful.click();
     await expect(painful).toHaveAttribute('data-level', '2');
@@ -56,9 +58,10 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     await page.getByRole('button', { name: 'Previous day' }).click();
     await expect(page.locator('#current-date')).toHaveText('Sun, Jun 14, 2026');
     await expect(notes).toHaveValue('');
-    await expect(swollen).toHaveAttribute('data-level', '0');
+    await expect(swollen).toHaveAttribute('data-level', '-1');
     await notes.fill(older.notes);
     await meds.fill(older.medications);
+    await swollen.click();
     await swollen.click();
     await expect(swollen).toHaveAttribute('data-level', '1');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -67,7 +70,7 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     await expect.poll(async () => (await storedDays(page)).map(row => row.date)).toEqual(dates);
     const before = await storedDays(page);
     const joint = await swollen.getAttribute('data-key');
-    expect(before[0]).toMatchObject({ date: yesterday, ...older, joints: { [joint]: { swollen: 1, painful: 0 } } });
+    expect(before[0]).toMatchObject({ date: yesterday, ...older, joints: { [joint]: { swollen: 1, painful: -1 } } });
     expect(before[1]).toMatchObject({ date: today, ...newer, joints: { [joint]: { swollen: 1, painful: 2 } } });
 
     const downloading = page.waitForEvent('download');
@@ -92,7 +95,46 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     await restored.page.getByRole('button', { name: 'Previous day' }).click();
     await expect(restored.page.locator('#notes')).toHaveValue(older.notes);
     await expect(restored.page.locator('#medications')).toHaveValue(older.medications);
-    await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '0');
+    await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '-1');
+  } finally {
+    await Promise.all([original.context.close(), restored?.context.close()]);
+  }
+});
+
+test('native JSON restores exact timestamp, original ratings, notes, medications and settings', async ({ browser, baseURL }) => {
+  const original = await openApp(browser, baseURL);
+  let restored;
+  try {
+    const page = original.page;
+    await expect(page.locator('.painful-btn').first()).toHaveAttribute('data-level', '-1');
+    await page.locator('.painful-btn').first().click(); // 0 is a deliberate observed zero.
+    await page.locator('#notes').fill('Synthetic "quoted", note\nsecond line 🐈');
+    await page.locator('#medications').fill('Synthetic medication');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(page.locator('#save-status')).toHaveText('✓ Saved');
+    await page.evaluate(async () => RAapp.setSetting('synthetic', { flag: true }));
+    const before = await page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()));
+    const downloading = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Save Backup (JSON)' }).click();
+    const download = await downloading;
+    const backup = await fs.readFile(await download.path());
+    expect(JSON.parse(backup)).toEqual(before);
+    restored = await openApp(browser, baseURL);
+    restored.page.on('dialog', dialog => dialog.accept());
+    await restored.page.locator('#backup-file').setInputFiles({ name: download.suggestedFilename(), mimeType: 'application/json', buffer: backup });
+    await expect(restored.page.locator('#backup-status')).toHaveText(/Restored 1 day/);
+    await restored.page.reload();
+    await expect(restored.page.locator('#notes')).toHaveValue('Synthetic "quoted", note\nsecond line 🐈');
+    expect(await restored.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()))).toEqual(before);
+    // Unsupported versions are rejected before asking for confirmation or changing anything.
+    await restored.page.locator('#backup-file').setInputFiles({name:'future.json',mimeType:'application/json',
+      buffer:Buffer.from(JSON.stringify({...before,version:2}))});
+    await expect(restored.page.locator('#backup-status')).toHaveText(/Unsupported backup version/);
+    expect(await restored.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()))).toEqual(before);
+    // Navigating an unsaved neighboring day neither copies nor creates a record.
+    await restored.page.getByRole('button', { name: 'Previous day' }).click();
+    await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '-1');
+    expect(await restored.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()))).toEqual(before);
   } finally {
     await Promise.all([original.context.close(), restored?.context.close()]);
   }
