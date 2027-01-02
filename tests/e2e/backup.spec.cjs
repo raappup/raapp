@@ -174,3 +174,66 @@ test('legacy CSV to native JSON to fresh database preserves all newline forms', 
     await Promise.all([original.context.close(), restored?.context.close()]);
   }
 });
+
+
+test('native JSON replacement cancels safely, then replaces nonempty days and settings', async ({ browser, baseURL }) => {
+  const source = await openApp(browser, baseURL);
+  let target;
+  try {
+    await source.page.locator('#notes').fill('Synthetic incoming day');
+    await source.page.locator('#save-btn').click();
+    await expect(source.page.locator('#save-status')).toHaveText('✓ Saved');
+    await source.page.evaluate(() => RAapp.setSetting('incoming', 'new value'));
+    const downloadReady = source.page.waitForEvent('download');
+    await source.page.getByRole('button', { name: 'Save Backup (JSON)' }).click();
+    const download = await downloadReady;
+    const bytes = await fs.readFile(await download.path());
+    const incoming = JSON.parse(bytes);
+
+    target = await openApp(browser, baseURL);
+    const page = target.page;
+    await page.locator('#prev-day').click();
+    await expect(page.locator('#current-date')).toHaveText('Sun, Jun 14, 2026');
+    await expect(page.locator('#save-btn')).toBeEnabled();
+    await page.locator('#notes').fill('Synthetic existing day');
+    await page.locator('#save-btn').click();
+    await expect(page.locator('#save-status')).toHaveText('✓ Saved');
+    await page.evaluate(() => RAapp.setSetting('existing', 'old value'));
+    const snapshot = () => page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()));
+    const before = await snapshot();
+    expect(before.data.map(day => day.date)).toEqual([yesterday]);
+    expect(before.settings).toEqual([{ key: 'existing', value: 'old value' }]);
+
+    let confirmReplacement = false;
+    const dialogs = [];
+    page.on('dialog', async dialog => {
+      dialogs.push(dialog.message());
+      if (confirmReplacement && dialog.message().startsWith('Replace ALL existing data?')) {
+        await dialog.accept();
+      } else {
+        await dialog.dismiss();
+      }
+    });
+    const restore = () => page.locator('#backup-file').setInputFiles({
+      name: download.suggestedFilename(), mimeType: 'application/json', buffer: bytes
+    });
+
+    await restore();
+    await expect(page.locator('#backup-status')).toHaveText('Restore cancelled; no data changed.');
+    expect(dialogs).toHaveLength(2);
+    expect(dialogs[0]).toContain('download a backup of the current data');
+    expect(dialogs[1]).toContain('not a merge');
+    expect(await snapshot()).toEqual(before);
+    await expect(page.locator('#notes')).toHaveValue('Synthetic existing day');
+
+    confirmReplacement = true;
+    await restore();
+    await expect(page.locator('#backup-status')).toHaveText(/Restored 1 day/);
+    expect(dialogs).toHaveLength(4);
+    await page.reload();
+    await expect(page.locator('#notes')).toHaveValue('Synthetic incoming day');
+    expect(await snapshot()).toEqual(incoming);
+  } finally {
+    await Promise.all([source.context.close(), target?.context.close()]);
+  }
+});

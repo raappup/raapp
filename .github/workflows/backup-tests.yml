@@ -1,4 +1,4 @@
-name: RAapp backup browser tests
+name: RAapp app regression tests
 
 on:
   pull_request:
@@ -25,10 +25,23 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --ignore-scripts
-      - name: Run backup unit regressions
-        run: node --test tests/csv.test.cjs tests/json-backup.test.cjs tests/date-load.test.cjs
+      - name: Unit - CSV export and import
+        run: node --test tests/csv.test.cjs
+      - name: Unit - JSON backup and restore
+        if: ${{ !cancelled() }}
+        run: node --test tests/json-backup.test.cjs
+      - name: Unit - date load and recovery
+        if: ${{ !cancelled() }}
+        run: node --test tests/date-load.test.cjs
       - name: Install Chromium
+        id: chromium
         run: npx playwright install --with-deps chromium
-      - name: Run real browser backup and restore tests
-        run: npm run test:e2e -- --workers=1
+      - name: Browser - everyday joint entry
+        run: npm run test:e2e -- tests/e2e/joint-entry.spec.cjs --workers=1
+      - name: Browser - date navigation and recovery
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: npm run test:e2e -- tests/e2e/date-navigation.spec.cjs --workers=1
+      - name: Browser - CSV and JSON backups
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        run: npm run test:e2e -- tests/e2e/backup.spec.cjs --workers=1
 
