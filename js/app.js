@@ -6,7 +6,6 @@
   let jointStatuses = {};
   let dayProvenance = 'unknown';
   let loadingDay = false;
-  let loadGeneration = 0;
   let backupBusy = false;
   let savingDay = false;
 
@@ -213,24 +212,51 @@
     }
   }
 
-  async function loadDay(date) {
-    const generation = ++loadGeneration;
-    currentDate = date;
-    loadingDay = true;
-    document.getElementById('save-btn').disabled = true;
-    document.getElementById('current-date').textContent = formatDateForDisplay(date);
-    document.getElementById('next-day').disabled = (date >= todayString());
+  let dayLoad = 0;
+  let loadedDayRequest = null;
 
-    // Do not display yesterday's measurements as today's observation.
+  async function loadDay(date) {
+    const request = ++dayLoad;
+    currentDate = date;
+    loadedDayRequest = null;
+    loadingDay = true;
+
+    const saveButton = document.getElementById('save-btn');
+    const dayEntry = document.getElementById('day-entry');
+    const loadStatus = document.getElementById('day-load-status');
+    const loadMessage = document.getElementById('day-load-message');
+    const retryButton = document.getElementById('retry-day');
+    const saveStatus = document.getElementById('save-status');
+
+    saveButton.disabled = true;
+    dayEntry.disabled = true;
+    dayEntry.hidden = false;
+    loadStatus.hidden = false;
+    loadMessage.textContent = 'Loading day…';
+    retryButton.hidden = true;
+    saveStatus.textContent = '';
+    saveStatus.classList.remove('visible');
+
+    const label = formatDateForDisplay(date);
+    const atToday = date >= todayString();
+    for (const suffix of ['', '-bottom']) {
+      const display = document.getElementById('current-date' + suffix);
+      const next = document.getElementById('next-day' + suffix);
+      if (display) display.textContent = label;
+      if (next) next.disabled = atToday;
+    }
+
+    // A pending or missing observation must never look like the preceding day's data.
     jointStatuses = {};
     for (const joint of ALL_JOINTS) jointStatuses[joint.key] = defaultJointStatus();
     document.getElementById('medications').value = '';
     document.getElementById('notes').value = '';
     dayProvenance = 'unknown';
     updateAllJointCards();
+
     try {
       const entry = await getDay(date);
-      if (generation !== loadGeneration) return;
+      if (request !== dayLoad) return;
       if (entry) {
         for (const k of Object.keys(entry.joints || {})) {
           jointStatuses[k] = { swollen: entry.joints[k].swollen, painful: entry.joints[k].painful };
@@ -241,23 +267,31 @@
       } else {
         dayProvenance = date === todayString() ? 'recorded' : 'backfilled';
       }
-      loadingDay = false;
-      document.getElementById('save-btn').disabled = backupBusy || savingDay;
       updateAllJointCards();
+      loadedDayRequest = request;
+      loadingDay = false;
+      dayEntry.disabled = backupBusy;
+      loadStatus.hidden = true;
+      saveButton.disabled = backupBusy || savingDay;
     } catch (err) {
-      if (generation !== loadGeneration) return;
-      const el = document.getElementById('save-status');
-      el.textContent = '✗ Day could not be loaded. Reload or select the date again.';
-      el.style.color = '#dc2626';
-      el.classList.add('visible');
+      if (request !== dayLoad) return;
+      console.error('Day load failed:', err);
+      loadedDayRequest = null;
+      saveButton.disabled = true;
+      dayEntry.disabled = true;
+      dayEntry.hidden = true;
+      loadStatus.hidden = false;
+      loadMessage.textContent = 'Could not load this day. Your saved data has not been changed.';
+      retryButton.hidden = false;
     }
   }
 
   async function save() {
-    if (loadingDay || backupBusy || savingDay) return;
+    if (loadingDay || backupBusy || savingDay || loadedDayRequest !== dayLoad) return;
+    const request = loadedDayRequest;
+    const date = currentDate;
     savingDay = true;
     document.getElementById('save-btn').disabled = true;
-    const date = currentDate;
     try {
       var data = {
         joints: {},
@@ -270,14 +304,16 @@
       }
 
       await saveDay(date, data);
+      if (request !== loadedDayRequest) return;
 
       var el = document.getElementById('save-status');
       el.textContent = '✓ Saved';
       el.style.color = '#16a34a';
       el.classList.add('visible');
-      setTimeout(function() { el.classList.remove('visible'); }, 2000);
+      setTimeout(function() { if (request === loadedDayRequest) el.classList.remove('visible'); }, 2000);
     } catch (err) {
       console.error('Save failed:', err);
+      if (request !== loadedDayRequest) return;
       var el = document.getElementById('save-status');
       el.textContent = '✗ Save failed: ' + err.message;
       el.style.color = '#dc2626';
@@ -292,16 +328,20 @@
     renderJointGroups();
     loadDay(todayString());
 
-    document.getElementById('prev-day').addEventListener('click', function() {
-      loadDay(shiftDate(currentDate, -1));
-    });
+    for (const suffix of ['', '-bottom']) {
+      document.getElementById('prev-day' + suffix)?.addEventListener('click', function() {
+        loadDay(shiftDate(currentDate, -1));
+      });
+      document.getElementById('next-day' + suffix)?.addEventListener('click', function() {
+        if (currentDate < todayString()) {
+          loadDay(shiftDate(currentDate, 1));
+        }
+      });
+    }
 
-    document.getElementById('next-day').addEventListener('click', function() {
-      if (currentDate < todayString()) {
-        loadDay(shiftDate(currentDate, 1));
-      }
+    document.getElementById('retry-day').addEventListener('click', function() {
+      loadDay(currentDate);
     });
-
     document.getElementById('save-btn').addEventListener('click', save);
     document.getElementById('backup-btn').addEventListener('click', exportJSON);
     document.getElementById('backup-file').addEventListener('change', restoreJSON);
@@ -349,6 +389,7 @@
     const file = evt.target.files[0];
     if (!file || backupBusy || savingDay) { evt.target.value = ''; return; }
     backupBusy = true;
+    document.getElementById('day-entry').disabled = true;
     document.getElementById('save-btn').disabled = true;
     document.getElementById('backup-file').disabled = true;
     document.getElementById('import-file').disabled = true;
@@ -385,6 +426,7 @@
       backupStatus('✗ Restore failed: ' + err.message, true);
     } finally {
       backupBusy = false;
+      document.getElementById('day-entry').disabled = loadingDay;
       document.getElementById('save-btn').disabled = loadingDay || savingDay;
       document.getElementById('backup-file').disabled = false;
       document.getElementById('import-file').disabled = false;
@@ -452,6 +494,7 @@
 
     var statusEl = document.getElementById('import-status');
     backupBusy = true;
+    document.getElementById('day-entry').disabled = true;
     document.getElementById('save-btn').disabled = true;
     document.getElementById('backup-file').disabled = true;
 
@@ -550,6 +593,7 @@
     } finally {
       // Reset file input so the same file can be re-imported.
       backupBusy = false;
+      document.getElementById('day-entry').disabled = loadingDay;
       document.getElementById('save-btn').disabled = loadingDay || savingDay;
       document.getElementById('backup-file').disabled = false;
       evt.target.value = '';

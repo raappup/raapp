@@ -17,7 +17,7 @@
 <body>
   <header>
     <h1>RAapp</h1>
-    <nav class="date-nav">
+    <nav class="date-nav" aria-label="Date navigation, top">
       <button id="prev-day" aria-label="Previous day">&larr;</button>
       <span id="current-date"></span>
       <button id="next-day" aria-label="Next day">&rarr;</button>
@@ -25,33 +25,40 @@
   </header>
 
   <main>
-    <div class="legend">
-      <div class="legend-row">
-        <span class="legend-label swollen-label">S = Swollen</span>
-        <span class="legend-label painful-label">P = Painful</span>
-      </div>
-      <div class="legend-row">
-        <span class="legend-sev">? Unknown</span>
-        <span class="legend-sev">0 None</span>
-        <span class="legend-sev">1 Slight</span>
-        <span class="legend-sev">2 Moderate</span>
-        <span class="legend-sev">3 Severe</span>
-      </div>
+    <div id="day-load-status" class="day-load-status">
+      <p id="day-load-message" role="status">Loading day…</p>
+      <button id="retry-day" class="action-btn" type="button" hidden>Retry</button>
     </div>
 
-    <div id="joints-container"></div>
+    <fieldset id="day-entry" class="day-entry" aria-label="Day entry" disabled>
+      <div class="legend">
+        <div class="legend-row">
+          <span class="legend-label swollen-label">S = Swollen</span>
+          <span class="legend-label painful-label">P = Painful</span>
+        </div>
+        <div class="legend-row">
+          <span class="legend-sev">? Unknown</span>
+          <span class="legend-sev">0 None</span>
+          <span class="legend-sev">1 Slight</span>
+          <span class="legend-sev">2 Moderate</span>
+          <span class="legend-sev">3 Severe</span>
+        </div>
+      </div>
 
-    <section class="text-section">
-      <h2>Medications</h2>
-      <textarea id="medications" placeholder="e.g. Methotrexate 10mg at 8am, Prednisone 5mg at noon"></textarea>
-    </section>
+      <div id="joints-container"></div>
 
-    <section class="text-section">
-      <h2>Notes</h2>
-      <textarea id="notes" placeholder="How are you feeling today?"></textarea>
-    </section>
+      <section class="text-section">
+        <h2>Medications</h2>
+        <textarea id="medications" placeholder="e.g. Methotrexate 10mg at 8am, Prednisone 5mg at noon"></textarea>
+      </section>
 
-    <button id="save-btn" class="save-btn">Save</button>
+      <section class="text-section">
+        <h2>Notes</h2>
+        <textarea id="notes" placeholder="How are you feeling today?"></textarea>
+      </section>
+    </fieldset>
+
+    <button id="save-btn" class="save-btn" disabled>Save</button>
     <div id="save-status" class="save-status"></div>
 
     <div class="export-import-row">
@@ -71,6 +78,12 @@
       </label>
     </div>
     <div id="import-status" class="save-status"></div>
+
+    <nav class="date-nav date-nav-bottom" aria-label="Date navigation, bottom">
+      <button type="button" id="prev-day-bottom" aria-label="Previous day">&larr;</button>
+      <span id="current-date-bottom"></span>
+      <button type="button" id="next-day-bottom" aria-label="Next day">&rarr;</button>
+    </nav>
   </main>
 
   <script src="https://unpkg.com/dexie@4/dist/dexie.min.js"></script>
