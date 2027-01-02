@@ -1,0 +1,58 @@
+name: Test Pages release rings in browser
+
+on:
+  push:
+    branches: [test/pages-browser-coverage]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pages-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out production candidate
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Read exact reviewed beta pin
+        id: beta-pin
+        run: |
+          sha="$(python3 scripts/release_pin.py release-rings.json)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Check out pinned beta
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ steps.beta-pin.outputs.sha }}
+          path: beta-source
+          persist-credentials: false
+      - name: Verify exact beta checkout
+        run: python3 scripts/release_pin.py release-rings.json --checkout beta-source
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Install exact locked test dependencies
+        run: |
+          npm ci --ignore-scripts
+          npm ci --ignore-scripts --prefix beta-source
+      - name: Assemble both release rings
+        run: |
+          python3 scripts/build_pages.py \
+            --production . --production-commit "$(git rev-parse HEAD)" \
+            --release-pin release-rings.json --beta beta-source --beta-commit "$(git -C beta-source rev-parse HEAD)" \
+            --dexie beta-source/node_modules/dexie --out _site
+      - name: Artifact isolation and integrity
+        run: node --test tests/pages-rings.test.cjs
+        env:
+          PAGES_OUTPUT: _site
+          PRODUCTION_SOURCE: .
+          BETA_SOURCE: beta-source
+          RELEASE_PIN: release-rings.json
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Real browser release artifacts (same-origin isolation and beta offline)
+        run: npx playwright test -c playwright.pages.config.cjs
+        env:
+          PAGES_OUTPUT: _site
