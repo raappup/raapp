@@ -55,7 +55,7 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(async () => (await storedDays(page)).map(row => row.date)).toEqual([today]);
 
-    await page.getByRole('button', { name: 'Previous day' }).click();
+    await page.locator('#prev-day').click();
     await expect(page.locator('#current-date')).toHaveText('Sun, Jun 14, 2026');
     await expect(notes).toHaveValue('');
     await expect(swollen).toHaveAttribute('data-level', '-1');
@@ -92,7 +92,7 @@ test('CSV backup restores exact saved days in a fresh browser context', async ({
     // Exact ordered record comparison catches unexpected dates and changes in any joint or text field.
     expect(await storedDays(restored.page)).toEqual(before);
 
-    await restored.page.getByRole('button', { name: 'Previous day' }).click();
+    await restored.page.locator('#prev-day').click();
     await expect(restored.page.locator('#notes')).toHaveValue(older.notes);
     await expect(restored.page.locator('#medications')).toHaveValue(older.medications);
     await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '-1');
@@ -132,8 +132,43 @@ test('native JSON restores exact timestamp, original ratings, notes, medications
     await expect(restored.page.locator('#backup-status')).toHaveText(/Unsupported backup version/);
     expect(await restored.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()))).toEqual(before);
     // Navigating an unsaved neighboring day neither copies nor creates a record.
-    await restored.page.getByRole('button', { name: 'Previous day' }).click();
+    await restored.page.locator('#prev-day').click();
     await expect(restored.page.locator('.painful-btn').first()).toHaveAttribute('data-level', '-1');
+    expect(await restored.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()))).toEqual(before);
+  } finally {
+    await Promise.all([original.context.close(), restored?.context.close()]);
+  }
+});
+
+test('legacy CSV to native JSON to fresh database preserves all newline forms', async ({ browser, baseURL }) => {
+  const original = await openApp(browser, baseURL);
+  let restored;
+  try {
+    const note = 'First, "quoted"\r\n2026-06-12, still a note\rBare CR\nLF 🐈';
+    const medication = 'Synthetic, "quoted"\r\nsecond\rthird\nfourth';
+    const quote = value => '"' + value.replace(/"/g, '""') + '"';
+    const csv = ['date,left_knee_swollen,left_knee_painful,medications,notes',
+      ['2026-06-14', '-1', '0', quote(medication), quote(note)].join(',')].join('\n');
+    await original.page.locator('#import-file').setInputFiles({
+      name: 'synthetic-legacy.csv', mimeType: 'text/csv', buffer: Buffer.from(csv)
+    });
+    await expect(original.page.locator('#import-status')).toHaveText('✓ Imported 1 day(s)');
+    const before = await original.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()));
+    expect(before.data).toHaveLength(1);
+    expect(before.data[0]).toMatchObject({ date: '2026-06-14', notes: note, medications: medication,
+      provenance: 'unknown', joints: { left_knee: { swollen: -1, painful: 0 } } });
+    const downloading = original.page.waitForEvent('download');
+    await original.page.getByRole('button', { name: 'Save Backup (JSON)' }).click();
+    const download = await downloading;
+    const bytes = await fs.readFile(await download.path());
+    expect(JSON.parse(bytes)).toEqual(before);
+    restored = await openApp(browser, baseURL);
+    restored.page.on('dialog', dialog => dialog.accept());
+    await restored.page.locator('#backup-file').setInputFiles({
+      name: download.suggestedFilename(), mimeType: 'application/json', buffer: bytes
+    });
+    await expect(restored.page.locator('#backup-status')).toHaveText(/Restored 1 day/);
+    await restored.page.reload();
     expect(await restored.page.evaluate(async () => RAapp.backup.create(await RAapp.getBackupSnapshot()))).toEqual(before);
   } finally {
     await Promise.all([original.context.close(), restored?.context.close()]);
