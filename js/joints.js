@@ -21,7 +21,7 @@ RAapp.SEVERITY_NAMES = {
 };
 
 RAapp.defaultJointStatus = function() {
-  return { swollen: 0, painful: 0 };
+  return { swollen: -1, painful: -1 };
 };
 
 RAapp.JOINT_GROUPS = [

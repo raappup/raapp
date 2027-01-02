@@ -62,6 +62,15 @@
     <div id="save-status" class="save-status"></div>
 
     <div class="export-import-row">
+      <button id="backup-btn" class="action-btn export-btn">Save Backup (JSON)</button>
+      <label class="action-btn import-btn" tabindex="0">
+        Restore Backup
+        <input type="file" id="backup-file" accept=".json,application/json" hidden>
+      </label>
+    </div>
+    <div id="backup-status" class="save-status" role="status"></div>
+
+    <div class="export-import-row">
       <button id="export-btn" class="action-btn export-btn">Export CSV</button>
       <label class="action-btn import-btn" tabindex="0">
         Import CSV

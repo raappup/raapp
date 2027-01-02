@@ -87,16 +87,16 @@ function assertUnavailable(app) {
 }
 
 for (const emptyYesterday of [false, true]) {
-  test('failed ' + (emptyYesterday ? 'fallback' : 'selected-day') + ' read is safe and retryable', async () => {
+  test('failed ' + (emptyYesterday ? 'missing selected-day' : 'existing selected-day') + ' read is safe and retryable', async () => {
     const app = startApp({ emptyYesterday });
     await tick();
     assert.equal(app.el('notes').value, 'newer note');
     const before = structuredClone([...app.days]);
-    const failed = app.hold(emptyYesterday ? dayBefore : yesterday);
+    const failed = app.hold(yesterday);
     app.el('prev-day-bottom').click();
     assert.equal(app.el('day-entry').disabled, true);
     assert.equal(app.el('save-btn').disabled, true);
-    await tick(); // ensure even a fallback read has begun
+    await tick(); // ensure the selected read has begun
     failed.fail();
     await tick();
 

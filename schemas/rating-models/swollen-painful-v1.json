@@ -1,0 +1,11 @@
+{
+  "id": "swollen-painful-v1",
+  "description": "Legacy independent self-reported swelling and pain per joint. Historical categories have labels, not behavioral anchors.",
+  "values": {
+    "-1": "Unknown",
+    "0": "None",
+    "1": "Slight",
+    "2": "Moderate",
+    "3": "Severe"
+  }
+}

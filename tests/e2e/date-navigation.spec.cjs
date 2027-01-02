@@ -91,7 +91,7 @@ test('Save cannot overwrite another day while its entry is still loading', async
   await page.getByRole('navigation', { name: 'Date navigation, bottom' })
     .getByRole('button', { name: 'Previous day' }).click();
   await expect.poll(() => page.evaluate(() => typeof window.navTest.release)).toBe('function');
-  await expect(page.locator('#notes')).toHaveValue('newer note');
+  await expect(page.locator('#notes')).toHaveValue('');
 
   const save = page.getByRole('button', { name: 'Save', exact: true });
   await save.evaluate(button => button.click());
@@ -110,7 +110,7 @@ test('Save cannot overwrite another day while its entry is still loading', async
 });
 
 for (const emptyYesterday of [false, true]) {
-  test('failed ' + (emptyYesterday ? 'fallback' : 'selected-day') + ' read shows Retry and cannot overwrite an entry', async ({ page }) => {
+  test('failed ' + (emptyYesterday ? 'missing selected-day' : 'existing selected-day') + ' read shows Retry and cannot overwrite an entry', async ({ page }) => {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('https://unpkg.com/dexie@4/dist/dexie.min.js', route =>
@@ -150,7 +150,7 @@ for (const emptyYesterday of [false, true]) {
     await expect(page.locator('#notes')).toHaveValue('today note');
     const before = await page.evaluate(() => RAapp.getAllDays());
 
-    await page.evaluate(date => { window.navFailure.date = date; }, emptyYesterday ? '2026-06-13' : '2026-06-14');
+    await page.evaluate(date => { window.navFailure.date = date; }, '2026-06-14');
     await page.getByRole('navigation', { name: 'Date navigation, bottom' })
       .getByRole('button', { name: 'Previous day' }).click();
 

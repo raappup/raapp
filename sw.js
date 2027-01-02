@@ -28,7 +28,7 @@ self.addEventListener('activate', function(event) {
   event.waitUntil(
     caches.keys().then(function(names) {
       return Promise.all(
-        names.filter(function(n) { return n !== CACHE_NAME; })
+        names.filter(function(n) { return /^raapp-v\d+$/.test(n) && n !== CACHE_NAME; })
              .map(function(n) { return caches.delete(n); })
       );
     })
