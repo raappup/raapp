@@ -42,3 +42,20 @@ PAGES_OUTPUT=_site PRODUCTION_SOURCE=/path/to/main BETA_SOURCE=/path/to/beta REL
 ```
 
 The automated checks use fake data/cache objects and verify actual code and emitted static files. Actual iPhone Home Screen install, offline service worker behavior and user migration require separate testing; they are not implied by a passing mock.
+
+### Browser checks against the assembled artifact
+
+After building and running the artifact checks above, from main run:
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium
+PAGES_OUTPUT=_site npx playwright test -c playwright.pages.config.cjs
+```
+
+This serves the real paired artifact under `/raapp/` and `/raapp/beta/` on the same localhost origin, with service workers enabled. Two focused checks cover:
+
+- Same-date user entries remain separate across production and beta reloads, with their own worker scopes and cache generations. The online production Dexie request is supplied by the pinned local test dependency to keep the isolation check independent of CDN uptime.
+- Beta can reload and edit data with networking disabled, then reload again and retain the changed entry. No network dependency is mocked for this check.
+
+Production intentionally retains its existing CDN Dexie URL; its offline operation depends on the browser HTTP cache and is not an offline guarantee. This suite does not impose production offline support, nor does it replace iPhone Home Screen testing.
